@@ -1,0 +1,177 @@
+% Carrier Frequencies for the 5 audio signals
+Fc = [100e3 130e3 160e3 190e3 220e3];
+factor = 12;
+
+BW = 10e3;
+F_IF = 15e3;
+
+% Reading the audio files and returning the sampling rate and sampling data
+[signal_1, Fs_1] = audioread('Short_BBCArabic2.wav');
+[signal_2, Fs_2] = audioread('Short_FM9090.wav');
+[signal_3, Fs_3] = audioread('Short_QuranPalestine.wav');
+[signal_4, Fs_4] = audioread('Short_RussianVoice.wav');
+[signal_5, Fs_5] = audioread('Short_SkyNewsArabia.wav');
+
+% Safety Check ONLY to see if the sampling rates are not the same
+% If they are the same, using one of them is enough
+if ~(Fs_1 == Fs_2 && Fs_2 == Fs_3 && Fs_3 == Fs_4 && Fs_4 == Fs_5)
+    error('Sampling frequencies are not equal!');
+end
+
+Fs = Fs_1;
+
+% Converting the signal data from a stereo signal into a mono signal
+mono_1 = signal_1(:,1) + signal_1(:,2);
+mono_2 = signal_2(:,1) + signal_2(:,2);
+mono_3 = signal_3(:,1) + signal_3(:,2);
+mono_4 = signal_4(:,1) + signal_4(:,2);
+mono_5 = signal_5(:,1) + signal_5(:,2);
+
+% Interpolating the signals
+mono_1 = interp(mono_1, factor);
+mono_2 = interp(mono_2, factor);
+mono_3 = interp(mono_3, factor);
+mono_4 = interp(mono_4, factor);
+mono_5 = interp(mono_5, factor);
+
+% Getting the maximum length for later padding
+maxLength = max([length(mono_1), length(mono_2), length(mono_3), length(mono_4), length(mono_5)]);
+
+% Padding the signals with zeros so that all of them have the same length
+mono_1(end+1:maxLength) = 0;
+mono_2(end+1:maxLength) = 0;
+mono_3(end+1:maxLength) = 0;
+mono_4(end+1:maxLength) = 0;
+mono_5(end+1:maxLength) = 0;
+
+
+Fs = Fs * factor;
+Ts = 1/Fs;
+
+% Adding the apostrophe (') transposes the row into a column
+t = (0:length(mono_1)-1)' * Ts;
+
+sig_1 = mono_1 .* cos(2*pi*Fc(1)*t);
+sig_2 = mono_2 .* cos(2*pi*Fc(2)*t);
+sig_3 = mono_3 .* cos(2*pi*Fc(3)*t);
+sig_4 = mono_4 .* cos(2*pi*Fc(4)*t);
+sig_5 = mono_5 .* cos(2*pi*Fc(5)*t);
+
+sig_total = sig_1 + sig_2 + sig_3 + sig_4 + sig_5;
+
+%% Plotting the total FDB signal
+
+N = length(sig_1);
+f = (-N/2:N/2-1)*(Fs/N);
+
+S1 = fftshift(abs(fft(sig_1)));
+S2 = fftshift(abs(fft(sig_2)));
+S3 = fftshift(abs(fft(sig_3)));
+S4 = fftshift(abs(fft(sig_4)));
+S5 = fftshift(abs(fft(sig_5)));
+
+S_total = fftshift(abs(fft(sig_total)));
+
+figure;
+plot(f, S_total, 'k', 'LineWidth', 1.2); hold on;
+plot(f, S1, 'Color', [0.5 0 0], 'LineWidth', 1.2); hold on;  
+plot(f, S2, 'Color', [0 0.5 0], 'LineWidth', 1.2);            
+plot(f, S3, 'Color', [0 0 0.5], 'LineWidth', 1.2);           
+plot(f, S4, 'Color', [0.5 0 0.5], 'LineWidth', 1.2);          
+plot(f, S5, 'Color', [0.2 0.2 0.2], 'LineWidth', 1.2);   
+
+legend('Total Signal','Signal 1','Signal 2','Signal 3','Signal 4','Signal 5');
+
+%%
+
+F_pass1 = Fc(1) - 5e3;
+F_pass2 = Fc(1) + 5e3;
+
+F_stop1 = Fc(1) - 7e3; 
+F_stop2 = Fc(1) + 7e3;
+
+A_stop1 = 60;
+A_stop2 = 60;
+A_pass  = 1; 
+
+
+BandPassSpecObj = fdesign.bandpass('Fst1,Fp1,Fp2,Fst2,Ast1,Ap,Ast2', ...
+    F_stop1, F_pass1, F_pass2, F_stop2, A_stop1, A_pass, A_stop2, Fs);
+
+RF_Filter = design(BandPassSpecObj, 'butter');
+
+% Apply the filter to the total FDM signal
+% Using the object directly in the filter command
+rf_signal = filter(RF_Filter, sig_total);
+
+%% Plotting the RF Stage Output Spectrum
+S_rf = fftshift(abs(fft(rf_signal)));
+
+figure;
+plot(f, S_rf, 'r', 'LineWidth', 1.5);
+title('Spectrum of RF Stage Output (Tuned to Station 1 at 100 kHz)');
+xlabel('Frequency (Hz)');
+ylabel('Magnitude');
+
+xlim([-250000 250000]); 
+grid on;
+
+%% Ocsillator Stage
+F_IF = 15e3;                  % 15 kHz
+F_osc = Fc(1) + F_IF;         % 100 kHz + 15 kHz = 115 kHz
+
+mixed_signal = rf_signal .*cos(2*pi*F_osc*t);
+
+S_mixed = fftshift(abs(fft(mixed_signal)));
+
+figure;
+plot(f, S_mixed, 'b', 'LineWidth', 1.5);
+title('Spectrum of Mixer Output (Signal shifted to 15 kHz & 215 kHz)');
+xlabel('Frequency (Hz)');
+ylabel('Magnitude');
+
+xlim([-250000 250000]); 
+grid on;
+
+%% IF Stage
+
+F_passs1 = F_IF - 5e3;
+F_passs2 = F_IF + 5e3;
+
+F_stopp1 = F_IF - 7e3; 
+F_stopp2 = F_IF + 7e3;
+
+A_stopp1 = 60;
+A_stopp2 = 60;
+A_passs  = 1; 
+
+
+BandPassSpecObj2 = fdesign.bandpass('Fst1,Fp1,Fp2,Fst2,Ast1,Ap,Ast2', ...
+    F_stopp1, F_passs1, F_passs2, F_stopp2, A_stopp1, A_passs, A_stopp2, Fs);
+
+IF_Filter = design(BandPassSpecObj2, 'butter');
+
+% Apply the filter to the total FDM signal
+% Using the object directly in the filter command
+if_signal = filter(IF_Filter, mixed_signal);
+
+%% Plotting the IF Stage Output Spectrum
+S_if = fftshift(abs(fft(if_signal)));
+
+figure;
+plot(f, S_if, 'r', 'LineWidth', 1.5);
+title('Spectrum of IF Stage Output (Tuned to Station 1 at 15 kHz)');
+xlabel('Frequency (Hz)');
+ylabel('Magnitude');
+
+xlim([-250000 250000]); 
+grid on;
+
+%% Baseband detection
+baseband_mixed = if_signal .* cos(2*pi*F_IF*t);
+
+% 2. Design the Low-Pass Filter (LPF)
+% We only want the audio frequencies (0 to 10 kHz). 
+% We must block the high-frequency copy created by mixing (at 30 kHz).
+F_pass_LPF = 10e3;   % Passband edge (10 kHz)
+F_stop_LPF = 15e3;   % Stopband edge (15 kHz)
