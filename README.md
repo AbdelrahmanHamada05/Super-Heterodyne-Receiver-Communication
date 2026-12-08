@@ -1,462 +1,190 @@
-# Multi-Signal FM Communication System
+# Five-Channel AM/FDM Superheterodyne Receiver — MATLAB
+
+A MATLAB simulation of a five-channel communication system. Five audio messages are amplitude-modulated onto separate RF carriers, combined using frequency-division multiplexing (FDM), and processed through a superheterodyne receiver model to recover one selected audio channel.
+
+> **Modulation clarification:** The full-chain MATLAB scripts implement double-sideband suppressed-carrier amplitude modulation (DSB-SC AM), followed by FDM and superheterodyne reception. They do not implement FM modulation. The repository name retains the older wording, but the implementation documented here is an AM/FDM system.
+
+## Project overview
 
-A MATLAB-based communication system project that processes **five independent audio signals** and prepares them for transmission using **frequency-division multiplexing (FDM)**.
+The transmitter reads five audio clips, converts each stereo signal to mono, interpolates the messages, modulates each one onto a separate carrier, and adds the modulated channels to form a composite FDM signal.
 
-The project loads multiple audio sources, converts them to mono, synchronizes their lengths, analyzes their frequency spectra, and assigns each signal a different carrier frequency for later modulation and multiplexing.
+The receiver model selects one RF channel using a band-pass filter, mixes it with a local oscillator to translate it to a 15 kHz intermediate frequency (IF), filters the IF, and coherently demodulates the selected channel back to baseband.
 
----
+## System parameters
 
-## 📌 Project Overview
+| Parameter | Value | Purpose |
+|---|---:|---|
+| RF carrier frequencies | 100, 130, 160, 190, 220 kHz | Five channel carriers |
+| Interpolation factor | 12 | Raises the sample rate before modulation in the full-chain scripts |
+| Intermediate frequency | 15 kHz | IF target |
+| Nominal channel bandwidth | 10 kHz | RF filter passband width |
+| RF passband | Carrier ± 5 kHz | Selects the desired RF channel |
+| RF stopband edges | Carrier ± 7 kHz | Defines RF filter transition regions |
+| IF passband | 10–20 kHz | Selects the 15 kHz IF component |
+| Audio low-pass passband edge | 10 kHz | Recovers the message bandwidth |
 
-The system is designed around transmitting multiple audio channels simultaneously by assigning each message signal to a different frequency band.
+The RF Butterworth band-pass filters are designed for 1 dB passband ripple and 60 dB stopband attenuation. The main script uses the same stated ripple and attenuation targets for the IF band-pass and final low-pass filters.
 
-The five audio signals are assigned the following carrier frequencies:
+## Processing architecture
 
-| Signal   | Audio Source    | Carrier Frequency |
-| -------- | --------------- | ----------------: |
-| Signal 1 | BBC Arabic      |           100 kHz |
-| Signal 2 | FM 9090         |           130 kHz |
-| Signal 3 | Quran Palestine |           160 kHz |
-| Signal 4 | Russian Voice   |           190 kHz |
-| Signal 5 | Sky News Arabia |           220 kHz |
+    Five WAV audio files
+            |
+            v
+      Read audio samples
+            |
+            v
+      Stereo-to-mono sum
+            |
+            v
+      Interpolate by 12
+            |
+            v
+    DSB-SC AM modulation at
+      five separate carriers
+            |
+            v
+      Add channels into
+        one FDM signal
+            |
+            v
+      RF band-pass filters
+            |
+            v
+    Local-oscillator mixing
+       (Fc + 15 kHz)
+            |
+            v
+       15 kHz IF filter
+            |
+            v
+     Coherent demodulation
+            |
+            v
+       Audio low-pass
+            |
+            v
+      Downsample and play
+       selected channel
 
-A channel bandwidth of:
+## Transmitter
 
-```text
-BW = 10 kHz
-```
+### 1. Audio acquisition and preprocessing
 
-is used for each signal.
+The scripts read five WAV files using MATLAB's audioread function:
 
-The carrier spacing provides separation between the different channels, allowing them to coexist in the frequency domain.
+| Channel | Audio file | Carrier |
+|---|---|---:|
+| 1 | Short_BBCArabic2.wav | 100 kHz |
+| 2 | Short_FM9090.wav | 130 kHz |
+| 3 | Short_QuranPalestine.wav | 160 kHz |
+| 4 | Short_RussianVoice.wav | 190 kHz |
+| 5 | Short_SkyNewsArabia.wav | 220 kHz |
 
----
+Each stereo input is converted to mono by adding its left and right channels. In the full-chain scripts, every mono signal is interpolated by a factor of 12. The sampling frequency is multiplied by the same factor, and shorter signals are zero-padded so all five messages have equal length.
 
-## 🎯 Project Objectives
+### 2. DSB-SC AM modulation and FDM
 
-The project demonstrates several fundamental concepts from **Digital Signal Processing and Communication Systems**:
+Each preprocessed message is multiplied by a cosine at its assigned carrier frequency:
 
-* Audio signal acquisition
-* Stereo-to-mono conversion
-* Sampling-frequency verification
-* Signal length synchronization
-* Frequency-domain analysis using FFT
-* Bandwidth estimation
-* Carrier-frequency allocation
-* Frequency Division Multiplexing (FDM)
-* Preparation of signals for modulation and demodulation
+    s_i(t) = m_i(t) cos(2 pi Fc_i t)
 
----
+This is double-sideband suppressed-carrier (DSB-SC) amplitude modulation. The five modulated signals are added to create the composite FDM signal:
 
-# 🧱 System Architecture
+    s_total(t) = s_1(t) + s_2(t) + s_3(t) + s_4(t) + s_5(t)
 
-The overall communication system can be represented as:
+The full-chain script plots the individual modulated spectra and the combined spectrum.
 
-```text
-Audio 1 ──► Preprocessing ──► Modulation ──► Carrier 100 kHz ──┐
-                                                               │
-Audio 2 ──► Preprocessing ──► Modulation ──► Carrier 130 kHz ──┤
-                                                               │
-Audio 3 ──► Preprocessing ──► Modulation ──► Carrier 160 kHz ──┼──► Multiplexer
-                                                               │
-Audio 4 ──► Preprocessing ──► Modulation ──► Carrier 190 kHz ──┤
-                                                               │
-Audio 5 ──► Preprocessing ──► Modulation ──► Carrier 220 kHz ──┘
-                                                               │
-                                                               ▼
-                                                        Composite Signal
-```
+## Superheterodyne receiver
 
-The current MATLAB implementation focuses on the **audio preprocessing and spectrum-analysis stage**.
+### 1. RF channel selection
 
----
+Five Butterworth band-pass filters are designed, one around each RF carrier. For each channel, the passband extends from Fc − 5 kHz to Fc + 5 kHz, with stopband edges at Fc − 7 kHz and Fc + 7 kHz.
 
-# 🎵 Input Audio Signals
+Each filter is applied to the composite FDM signal to produce a channel-specific RF output.
 
-Five `.wav` audio files are loaded using MATLAB's `audioread()` function:
+### 2. Frequency conversion
 
-```matlab
-[signal_1, Fs_1] = audioread('Short_BBCArabic2.wav');
-[signal_2, Fs_2] = audioread('Short_FM9090.wav');
-[signal_3, Fs_3] = audioread('Short_QuranPalestine.wav');
-[signal_4, Fs_4] = audioread('Short_RussianVoice.wav');
-[signal_5, Fs_5] = audioread('Short_SkyNewsArabia.wav');
-```
+For each channel, the local-oscillator frequency is selected above the RF carrier:
 
-For each audio file, MATLAB returns:
+    F_osc = Fc + F_IF
 
-* The audio samples
-* The sampling frequency `Fs`
+where F_IF is 15 kHz.
 
----
+The selected RF signal is multiplied by the local-oscillator cosine. The mixer produces sum- and difference-frequency components; the desired difference component is centered at 15 kHz.
 
-# 🔍 Sampling Frequency Validation
+### 3. IF filtering
 
-All input signals must use the same sampling frequency before being processed together.
+A Butterworth band-pass filter selects the 15 kHz IF channel. In the main script, the passband is 10–20 kHz and the stopband edges are 8 kHz and 22 kHz.
 
-The implementation performs a safety check:
+### 4. Coherent demodulation and audio recovery
 
-```matlab
-if ~(Fs_1 == Fs_2 && Fs_2 == Fs_3 && ...
-     Fs_3 == Fs_4 && Fs_4 == Fs_5)
+The user selects a station number from 1 to 5. The selected IF signal is multiplied by a 15 kHz cosine and passed through a low-pass filter with a 10 kHz passband edge and a 15 kHz stopband edge.
 
-    error('Sampling frequencies are not equal!');
-end
-```
+The recovered signal is downsampled by the interpolation factor and played using MATLAB's sound function.
 
-If the sampling frequencies differ, execution stops and an error is generated.
+## Repository scripts
 
-If they are equal, a single sampling frequency is used:
+| File | Role |
+|---|---|
+| project.m | Main full-chain simulation: five-channel modulation, FDM, RF selection, mixing, IF filtering, demodulation, and audio playback |
+| P1_T16.m | Another full-chain script implementing the same overall AM/FDM receiver workflow |
+| BW_finding/Bandwidth.m | Bandwidth-analysis script containing a related signal-processing chain and spectrum plots |
+| Comm_project.m | Earlier preprocessing and baseband-spectrum script; it does not implement the complete RF/IF receiver chain |
 
-```matlab
-Fs = Fs_1;
-```
+For a first run, use project.m. The other scripts are included as project variants and supporting work.
 
-This ensures that all signals share the same time and frequency-domain representation.
+## Input files
 
----
+The repository contains five WAV audio clips in Audio_Files/ and also has copies at the repository root. The MATLAB scripts refer to the WAV filenames without an Audio_Files/ prefix, so run the scripts with the repository root as MATLAB's current folder.
 
-# 🎧 Stereo-to-Mono Conversion
+Keep the five filenames unchanged unless you also update the audioread paths in the scripts.
 
-The original audio files may contain two channels:
+## Requirements
 
-```text
-Left Channel
-Right Channel
-```
+- MATLAB
+- Signal Processing Toolbox functionality used by the scripts, including interpolation and filter-design functions such as fdesign and design
+- Audio playback support on the host computer
 
-The project converts each stereo signal into a mono signal.
+## How to run
 
-```matlab
-mono_1 = signal_1(:,1) + signal_1(:,2);
-mono_2 = signal_2(:,1) + signal_2(:,2);
-mono_3 = signal_3(:,1) + signal_3(:,2);
-mono_4 = signal_4(:,1) + signal_4(:,2);
-mono_5 = signal_5(:,1) + signal_5(:,2);
-```
+1. Clone or download the repository.
+2. Open MATLAB.
+3. Set the current folder to the repository root.
+4. Run:
 
-The resulting signals contain a single audio channel and can therefore be processed consistently by the communication system.
+       project
 
----
+5. When prompted, enter a station number from 1 to 5.
 
-# 📏 Signal Length Synchronization
+The script generates frequency-domain plots for the modulated channels, the composite FDM signal, selected RF/IF stages, and the recovered baseband signal. It then plays the selected recovered audio.
 
-Since the audio clips may have different durations, their lengths are first compared:
+## Assumptions and current limitations
 
-```matlab
-maxLength = max([
-    length(mono_1), ...
-    length(mono_2), ...
-    length(mono_3), ...
-    length(mono_4), ...
-    length(mono_5)
-]);
-```
+- The main full-chain script uses the sampling frequency returned for the first WAV file as the common sampling frequency. Unlike Comm_project.m, it does not check that all five input files have identical sampling rates. Check the input files before replacing them.
+- The mono conversion adds the left and right audio channels; it does not average them.
+- This is a MATLAB signal-processing simulation. The main script does not model a noisy physical transmission channel, RF hardware, oscillator imperfections, or a real receiver implementation.
+- The full-chain scripts use coherent DSB-SC modulation and demodulation. They should not be described as an FM transmitter or FM receiver.
+- The station prompt expects an integer from 1 to 5.
 
-The shorter signals are then padded with zeros:
+## Concepts demonstrated
 
-```matlab
-mono_1(end+1:maxLength) = 0;
-mono_2(end+1:maxLength) = 0;
-mono_3(end+1:maxLength) = 0;
-mono_4(end+1:maxLength) = 0;
-mono_5(end+1:maxLength) = 0;
-```
+- Audio signal processing
+- Sampling-rate and signal-length handling
+- Interpolation and downsampling
+- DSB-SC amplitude modulation
+- Frequency-division multiplexing
+- FFT-based spectrum visualization
+- Butterworth RF, IF, and audio filtering
+- Mixer frequency conversion
+- Superheterodyne receiver architecture
+- Coherent demodulation and audio reconstruction
 
-This guarantees that all five signals have identical lengths.
+## Author
 
-### Why is this necessary?
-
-Equal-length signals simplify:
-
-* FFT analysis
-* Time-domain operations
-* Signal multiplexing
-* Matrix-based processing
-* Later modulation and demodulation stages
-
----
-
-# 📊 Frequency-Domain Analysis
-
-The project analyzes the spectrum of the first baseband audio signal using the **Fast Fourier Transform (FFT)**.
-
-The FFT length is:
-
-```matlab
-N = length(mono_1);
-```
-
-The corresponding frequency axis is generated as:
-
-```matlab
-f_axis = (-N/2:N/2-1)*(Fs/N);
-```
-
-The spectrum is calculated using:
-
-```matlab
-spectrum_mono1 = fftshift(fft(mono_1));
-```
-
-and its magnitude is obtained with:
-
-```matlab
-mag_mono1 = abs(spectrum_mono1);
-```
-
-The resulting spectrum is plotted:
-
-```matlab
-figure;
-plot(f_axis, mag_mono1);
-
-title('Magnitude Spectrum of Baseband Message 1');
-xlabel('Frequency (Hz)');
-ylabel('Magnitude');
-
-grid on;
-```
-
-This allows the message bandwidth to be investigated before assigning the signal to a carrier.
-
----
-
-# 📡 Carrier Frequency Allocation
-
-The project defines five carrier frequencies:
-
-```matlab
-Fc = [100e3 130e3 160e3 190e3 220e3];
-```
-
-Equivalent to:
-
-```text
-100 kHz
-130 kHz
-160 kHz
-190 kHz
-220 kHz
-```
-
-The channels are separated by:
-
-```text
-30 kHz
-```
-
-With a specified channel bandwidth of:
-
-```text
-10 kHz
-```
-
-there is frequency separation between neighboring channels, reducing the possibility of spectral overlap.
-
----
-
-# 📐 Channel Bandwidth
-
-The system defines:
-
-```matlab
-BW = 10e3;
-```
-
-which corresponds to:
-
-```text
-BW = 10 kHz
-```
-
-The estimated bandwidth of the baseband message can be used to determine whether the selected carrier spacing is sufficient for the multiplexed system.
-
----
-
-# ⚙️ Processing Factor
-
-The project also defines:
-
-```matlab
-factor = 20;
-```
-
-This parameter can be used in later stages of the communication system for scaling, frequency deviation, interpolation, filtering, or other modulation-related operations depending on the final system implementation.
-
----
-
-# 🔬 Current Processing Pipeline
-
-The implemented stage follows this sequence:
-
-```text
-               WAV Files
-                   │
-                   ▼
-            Read Audio Files
-                   │
-                   ▼
-       Verify Sampling Frequencies
-                   │
-                   ▼
-        Stereo → Mono Conversion
-                   │
-                   ▼
-       Find Maximum Signal Length
-                   │
-                   ▼
-          Zero-Pad Short Signals
-                   │
-                   ▼
-           FFT Spectrum Analysis
-                   │
-                   ▼
-       Determine Message Bandwidth
-                   │
-                   ▼
-       Carrier Frequency Assignment
-```
-
----
-
-# 🚀 Future Communication Stages
-
-The preprocessing stage provides the foundation for the complete communication system.
-
-Possible subsequent stages include:
-
-### 1. FM Modulation
-
-Each audio message can be modulated onto its assigned carrier:
-
-```text
-Message 1 → FM → 100 kHz
-Message 2 → FM → 130 kHz
-Message 3 → FM → 160 kHz
-Message 4 → FM → 190 kHz
-Message 5 → FM → 220 kHz
-```
-
-### 2. Frequency-Division Multiplexing
-
-The five modulated signals can then be combined:
-
-```text
-S(t) = S₁(t) + S₂(t) + S₃(t) + S₄(t) + S₅(t)
-```
-
-producing a composite signal containing all five channels.
-
-### 3. Channel Filtering
-
-Bandpass filters can be used to isolate individual channels.
-
-### 4. FM Demodulation
-
-Each selected channel can be demodulated to recover its original audio message.
-
-### 5. Audio Reconstruction
-
-The recovered signals can be converted back to audio and compared with the original inputs.
-
----
-
-# 🛠️ Technologies
-
-* **MATLAB**
-* **Signal Processing**
-* **Fast Fourier Transform (FFT)**
-* **Frequency-Domain Analysis**
-* **Audio Signal Processing**
-* **Frequency Division Multiplexing**
-* **FM Communication**
-
----
-
-# 📁 Suggested Project Structure
-
-```text
-Multi-Signal-FM-System/
-│
-├── Audio/
-│   ├── Short_BBCArabic2.wav
-│   ├── Short_FM9090.wav
-│   ├── Short_QuranPalestine.wav
-│   ├── Short_RussianVoice.wav
-│   └── Short_SkyNewsArabia.wav
-│
-├── MATLAB/
-│   └── main.m
-│
-├── Results/
-│   └── spectra/
-│
-└── README.md
-```
-
----
-
-# ▶️ How to Run
-
-### 1. Clone the repository
-
-```bash
-git clone <repository-url>
-```
-
-### 2. Open the project in MATLAB
-
-Set the project directory as the MATLAB working directory.
-
-### 3. Make sure the audio files are available
-
-Place the five `.wav` files in the expected project directory.
-
-### 4. Run the MATLAB script
-
-```matlab
-main
-```
-
-The script will:
-
-1. Load the five audio signals.
-2. Verify their sampling frequencies.
-3. Convert them to mono.
-4. Equalize their lengths using zero-padding.
-5. Calculate the FFT.
-6. Plot the baseband magnitude spectrum.
-
----
-
-# 📚 Concepts Demonstrated
-
-This project demonstrates practical application of:
-
-* Sampling theory
-* Audio signal representation
-* Stereo and mono signals
-* FFT and spectral analysis
-* Frequency-domain visualization
-* Signal bandwidth
-* Carrier frequency selection
-* FDM channel allocation
-* Communication-system preprocessing
-
----
-
-## 👨‍💻 Author
-
-**Basel Sherif**
-
-Electronics & Communication Engineering
+**Abdelrahman Hamada**  
+Electronics & Communication Engineering  
 Cairo University
 
----
+## Summary
 
-## ⭐ Summary
-
-This project implements the preprocessing stage of a **multi-channel FM communication system** in MATLAB. Five real-world audio signals are normalized into a common format, analyzed in the frequency domain, and prepared for transmission using separate carrier frequencies.
-
-The project provides a foundation for implementing a complete **FM + FDM transmitter and receiver**, including modulation, multiplexing, channel selection, demodulation, filtering, and audio reconstruction.
+This project demonstrates a five-channel DSB-SC AM/FDM transmitter and a MATLAB superheterodyne receiver model. The signal-processing chain covers audio preprocessing, RF carrier allocation, multiplexing, RF channel selection, conversion to a 15 kHz IF, filtering, coherent demodulation, and audio playback.
